@@ -10,12 +10,12 @@ Route::get('handheld2/version', function () {
     return response()->json([
         'success' => true,
         'data' => [
-            'version' => '1.9.8',
-            'build_number' => 11,
+            'version' => '1.9.9',
+            'build_number' => 12,
             'min_required_version' => '1.9.8',
             'force_update' => false,
             'release_notes' => 'تحسينات المزامنة والأوامر التكميلية',
-            'download_url' => 'http://207.231.110.79/apps/hh/android/releases/axionyx_hh_v1.9.8+11.apk',
+            'download_url' => 'http://141.140.0.44/apps/axionyx_hh_v1.9.9+12.apk',
         ],
     ]);
 });
