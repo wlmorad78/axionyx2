@@ -2036,10 +2036,12 @@ class ValidationRules
                 'notes' => ['nullable', 'string'],
             ],
             'stock_adjustment' => [
-                'company_id' => [$isUpdate ? 'sometimes' : 'required', 'exists:companies,id'],
+                // company_id / adjustment_no are filled by the controller when absent,
+                // so they must not be mandatory on create.
+                'company_id' => ['nullable', 'exists:companies,id'],
                 'branch_id' => ['nullable', 'exists:branches,id'],
                 'warehouse_id' => [$isUpdate ? 'sometimes' : 'required', 'exists:warehouses,id'],
-                'adjustment_no' => [$isUpdate ? 'sometimes' : 'required', 'string', 'max:50', Rule::unique('stock_adjustments', 'adjustment_no')->ignore($id)],
+                'adjustment_no' => ['nullable', 'string', 'max:50', Rule::unique('stock_adjustments', 'adjustment_no')->ignore($id)],
                 'adjustment_date' => [$isUpdate ? 'sometimes' : 'required', 'date'],
                 'reason' => ['nullable', 'string'],
                 'notes' => ['nullable', 'string'],

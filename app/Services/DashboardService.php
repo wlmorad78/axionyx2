@@ -122,13 +122,22 @@ class DashboardService
 
     protected function getMonthSummary($company): array
     {
-        $start = now()->startOfMonth();
-        $end = now()->endOfMonth();
+        $monthStart = now()->startOfMonth()->toDateString();
+        $monthEnd = now()->endOfMonth()->toDateString();
+
+        $sales = $company->invoices()
+            ->whereDate('invoice_date', '>=', $monthStart)
+            ->whereDate('invoice_date', '<=', $monthEnd);
+
+        $purchases = \App\Models\PurchaseInvoice::where('company_id', $company->id)
+            ->whereDate('invoice_date', '>=', $monthStart)
+            ->whereDate('invoice_date', '<=', $monthEnd);
+
         return [
-            'sales_count' => $company->invoices()->whereBetween('invoice_date', [$start, $end])->count(),
-            'sales_total' => $company->invoices()->whereBetween('invoice_date', [$start, $end])->sum('net_total'),
-            'purchases_count' => \App\Models\PurchaseInvoice::where('company_id', $company->id)->whereBetween('invoice_date', [$start, $end])->count(),
-            'purchases_total' => \App\Models\PurchaseInvoice::where('company_id', $company->id)->whereBetween('invoice_date', [$start, $end])->sum('net_total'),
+            'sales_count' => $sales->count(),
+            'sales_total' => $sales->sum('net_total'),
+            'purchases_count' => $purchases->count(),
+            'purchases_total' => $purchases->sum('net_total'),
         ];
     }
 

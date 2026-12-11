@@ -42,6 +42,25 @@ class SalesInvoice extends Document
         'invoice_time' => 'datetime:H:i',
     ];
 
+    // ─── Mutators ───────────────────────────────────────────
+
+    /**
+     * تخزين تاريخ الفاتورة كتاريخ فقط بصيغة Y-m-d بدون الوقت.
+     *
+     * قاعدة SQLite بتخزّن قيم الـ date cast بصيغة الاتصال (Y-m-d H:i:s)
+     * فيظهر التاريخ في الداتابيز كـ "2026-12-10 00:00:00". الماسّر ده بيشتغل
+     * قبل تحويل Laravel الافتاري فيسيب القيمة Y-m-d.
+     *
+     * القراءة ما اتغيرتش: الـ cast 'date' بيرجّع Carbon زي ما هو، والوقت
+     * الحقيقي متخزّن في عمود invoice_time المنفصل.
+     */
+    protected function setInvoiceDateAttribute($value): void
+    {
+        $this->attributes['invoice_date'] = ($value === null || $value === '')
+            ? $value
+            : $this->asDateTime($value)->format('Y-m-d');
+    }
+
     // ─── Relationships ──────────────────────────────────────
 
     public function company() { return $this->belongsTo(Company::class); }

@@ -64,14 +64,13 @@ class ReportBuilder
      */
     public static function getColumns(string $table): array
     {
-        $columns = Schema::getColumnListing($table);
+        // استعلام واحد لكل جدول بدل استعلام لكل عمود (كان يسبب 500+ استعلام)
         $result = [];
-        foreach ($columns as $col) {
-            $type = Schema::getColumnType($table, $col);
+        foreach (Schema::getColumns($table) as $col) {
             $result[] = [
-                'name' => $col,
-                'type' => $type,
-                'label' => self::humanize($col),
+                'name' => $col['name'],
+                'type' => $col['type'] ?? 'string',
+                'label' => self::humanize($col['name']),
             ];
         }
         return $result;

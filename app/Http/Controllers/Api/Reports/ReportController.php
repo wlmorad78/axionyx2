@@ -167,6 +167,51 @@ class ReportController extends Controller
     }
 
     /**
+     * GET /api/reports/today-sales
+     * Posted sales summary for a specific date.
+     */
+    public function todaySales(Request $request)
+    {
+        $validated = $request->validate([
+            'date' => 'nullable|date',
+        ]);
+
+        $user = $request->user();
+
+        if (!$user || !$user->company_id) {
+            return response()->json([
+                'message' => 'No company is assigned to this user.',
+            ], 403);
+        }
+
+        $date = $validated['date'] ?? now()->toDateString();
+
+        $summary = \App\Models\SalesInvoice::query()
+            ->where('company_id', $user->company_id)
+            ->whereDate('invoice_date', $date)
+            ->where('status', 'posted')
+            ->selectRaw('
+                COUNT(*) as total_invoices,
+                COALESCE(SUM(net_total), 0) as total_sales,
+                COALESCE(SUM(paid_amount), 0) as total_paid,
+                COALESCE(SUM(net_total - paid_amount), 0) as total_remaining
+            ')
+            ->first();
+
+        return response()->json([
+            'data' => [
+                'date' => $date,
+                'summary' => [
+                    'total_invoices' => (int) $summary->total_invoices,
+                    'total_sales' => (float) $summary->total_sales,
+                    'total_paid' => (float) $summary->total_paid,
+                    'total_remaining' => (float) $summary->total_remaining,
+                ],
+            ],
+        ]);
+    }
+
+    /**
      * GET /api/reports/sales
      * Sales report summary.
      */
@@ -1812,8 +1857,6 @@ class ReportController extends Controller
         ]);
 
         $companyId = $request->user()->company_id;
-        $dateFrom = $request->input('date_from') . ' 00:00:00';
-        $dateTo = $request->input('date_to') . ' 23:59:59';
 
         // استعلام واحد يجمع كل حاجة
         $salesRows = DB::table('sales_invoices as si')
@@ -1822,7 +1865,8 @@ class ReportController extends Controller
             ->where('si.company_id', $companyId)
             ->where('si.status', 'posted')
             ->whereNull('si.deleted_at')
-            ->whereBetween('si.invoice_date', [$dateFrom, $dateTo])
+            ->whereDate('si.invoice_date', '>=', $request->input('date_from'))
+            ->whereDate('si.invoice_date', '<=', $request->input('date_to'))
             ->whereNull('sii.deleted_at')
             ->whereNull('it.deleted_at')
             ->select(
@@ -2086,7 +2130,8 @@ class ReportController extends Controller
             ->whereNull('sii.deleted_at')
             ->where('si.company_id', $companyId)
             ->where('si.status', '!=', 'cancelled')
-            ->whereBetween('si.invoice_date', [$dateFrom, $dateTo]);
+            ->whereDate('si.invoice_date', '>=', $request->input('date_from'))
+            ->whereDate('si.invoice_date', '<=', $request->input('date_to'));
         if ($itemId) {
             $saleQuery->where('sii.item_id', $itemId);
         }

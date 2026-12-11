@@ -34,5 +34,10 @@ return [
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
     ],
+    'hermes' => [
+        'url' => env('HERMES_API_URL', 'http://127.0.0.1:8642'),
 
+        'key' => env('HERMES_API_KEY'),
+        'allowed_usercodes' => env('AI_CHAT_ALLOWED_USERCODES', ''),
+    ],
 ];

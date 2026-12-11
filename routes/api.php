@@ -19,7 +19,7 @@ Route::get('app/version', function (Illuminate\Http\Request $request) {
         'android' => [
             'version' => '1.9.6',
             'build' => 12,
-            'download_url' => 'http://141.140.0.44/apps/bofee_v_0.1.1+1.apk/axionyx_m_v1.9.6+12.apk',
+            'download_url' => 'http://141.140.0.44/apps/axionyx_m_v1.9.6+12.apk',
             'force_update' => false,
             'release_notes' => [
                 'زر تعديل في تفاصيل فاتورة المشتريات لفتح الفاتورة للتعديل',
@@ -221,6 +221,7 @@ Route::get('sales-routes/next-code', [\App\Http\Controllers\Api\Sales\SalesRoute
 Route::get('dashboard', [\App\Http\Controllers\Api\Reports\DashboardController::class, 'index'])->middleware('auth:sanctum')->name('dashboard.index');
 Route::get('dashboard/v2', [\App\Http\Controllers\Api\Reports\DashboardV2Controller::class, 'index'])->middleware('auth:sanctum')->name('dashboard.v2');
 Route::get('reports/sales', [\App\Http\Controllers\Api\Reports\ReportController::class, 'sales'])->middleware('auth:sanctum')->name('reports.sales');
+Route::get('reports/today-sales', [\App\Http\Controllers\Api\Reports\ReportController::class, 'todaySales'])->middleware('auth:sanctum')->name('reports.today-sales');
 Route::get('reports/purchases', [\App\Http\Controllers\Api\Reports\ReportController::class, 'purchases'])->middleware('auth:sanctum')->name('reports.purchases');
 Route::get('reports/inventory', [\App\Http\Controllers\Api\Reports\ReportController::class, 'inventory'])->middleware('auth:sanctum')->name('reports.inventory');
 Route::get('reports/profit', [\App\Http\Controllers\Api\Reports\ReportController::class, 'profit'])->name('reports.profit');
@@ -1535,24 +1536,38 @@ Route::get('stock-balances', function (\Illuminate\Http\Request $request) {
         ->get()
         ->groupBy('item_id');
 
-    $transactions = \App\Models\InventoryTransaction::query()
+    // استعلامات جدول مباشرة بدل Eloquent (كان يرطب 3100 صف كنماذج + Carbon = ~120ms)
+    $transactionRows = \Illuminate\Support\Facades\DB::table('inventory_transactions')
         ->when($companyId, fn($q) => $q->where('company_id', $companyId))
         ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
         ->where('status', 'posted')
-        ->with(['transactionType', 'items'])
-        ->get();
+        ->whereNull('deleted_at')
+        ->get(['id', 'warehouse_id', 'transaction_date', 'notes']);
+
+    $txnIds = $transactionRows->pluck('id');
+    $txnItemRows = $txnIds->isEmpty() ? collect() : \Illuminate\Support\Facades\DB::table('inventory_transaction_items')
+        ->whereIn('inventory_transaction_id', $txnIds)
+        ->get(['inventory_transaction_id', 'item_id', 'qty']);
+    $txnsById = $transactionRows->keyBy('id');
 
     $unitService = app(\App\Services\UnitConversionService::class);
 
+    // تجميع الأرصدة + آخر حركة لكل صنف في تمريرة واحدة على نفس البيانات
     $stockQty = [];
-    foreach ($transactions as $txn) {
-        foreach ($txn->items as $txnItem) {
-            $itemId = $txnItem->item_id;
-            $whId = $txn->warehouse_id;
-            if (!isset($stockQty[$itemId])) $stockQty[$itemId] = [];
-            if (!isset($stockQty[$itemId][$whId])) $stockQty[$itemId][$whId] = 0;
-            // Qty already contains the sign (positive for additions, negative for subtractions)
-            $stockQty[$itemId][$whId] += (float)$txnItem->qty;
+    $lastMovementByItem = [];
+    foreach ($txnItemRows as $txnItem) {
+        $txn = $txnsById[$txnItem->inventory_transaction_id];
+        $itemId = $txnItem->item_id;
+        $whId = $txn->warehouse_id;
+        if (!isset($stockQty[$itemId][$whId])) $stockQty[$itemId][$whId] = 0;
+        // Qty already contains the sign (positive for additions, negative for subtractions)
+        $stockQty[$itemId][$whId] += (float) $txnItem->qty;
+
+        $txnDate = $txn->transaction_date;
+        if (!isset($lastMovementByItem[$itemId])
+            || ($txnDate !== null && ($lastMovementByItem[$itemId]->transaction_date === null
+                || $txnDate > $lastMovementByItem[$itemId]->transaction_date))) {
+            $lastMovementByItem[$itemId] = $txn;
         }
     }
 
@@ -1571,7 +1586,7 @@ Route::get('stock-balances', function (\Illuminate\Http\Request $request) {
         $stockQty = array_filter($stockQty, fn($whStocks) => isset($whStocks[$warehouseId]));
     }
 
-    $result = $items->map(function ($item) use ($stockQty, $warehouses, $transactions, $unitService) {
+    $result = $items->map(function ($item) use ($stockQty, $warehouses, $lastMovementByItem, $unitService) {
         $itemStock = [];
         $totalQty = 0;
         foreach ($warehouses as $wh) {
@@ -1582,9 +1597,7 @@ Route::get('stock-balances', function (\Illuminate\Http\Request $request) {
 
         $unitBreakdown = $unitService->breakdownQuantity($item->id, $totalQty);
 
-        $lastMovement = $transactions->filter(fn($txn) => $txn->items->contains('item_id', $item->id))
-            ->sortByDesc('transaction_date')
-            ->first();
+        $lastMovement = $lastMovementByItem[$item->id] ?? null;
 
         return [
             'id' => $item->id,
@@ -1596,7 +1609,9 @@ Route::get('stock-balances', function (\Illuminate\Http\Request $request) {
             'total_qty' => $totalQty,
             'unit_count' => count($unitBreakdown),
             'unit_breakdown' => $unitBreakdown,
-            'last_movement_date' => $lastMovement?->transaction_date?->format('Y-m-d H:i'),
+            // صف خام: transaction_date نص — نحافظ على نفس تنسيق Carbon السابق (Y-m-d 00:00)
+            'last_movement_date' => $lastMovement?->transaction_date
+                ? date('Y-m-d H:i', strtotime($lastMovement->transaction_date)) : null,
             'last_movement_notes' => $lastMovement?->notes,
             'warehouses' => $itemStock,
         ];
@@ -1637,20 +1652,25 @@ Route::get('loading-products', function (\Illuminate\Http\Request $request) {
         $openingBalances[$itemId] = ($openingBalances[$itemId] ?? 0) + (float)$ob->qty * $conversionFactor;
     }
 
-    $transactions = \App\Models\InventoryTransaction::query()
+    // استعلامان مباشران بدل Eloquent + N+1 على $txn->items (كان يحمّل عناصر كل حركة منفصلة)
+    $transactionRows = \Illuminate\Support\Facades\DB::table('inventory_transactions')
         ->where('warehouse_id', $warehouseId)
         ->when($companyId, fn($q) => $q->where('company_id', $companyId))
         ->where('status', 'posted')
-        ->with('transactionType')
-        ->get();
+        ->whereNull('deleted_at')
+        ->get(['id']);
+    $txnIds = $transactionRows->pluck('id');
 
     $stockQty = [];
-    foreach ($transactions as $txn) {
-        foreach ($txn->items as $txnItem) {
+    if ($txnIds->isNotEmpty()) {
+        $txnItemRows = \Illuminate\Support\Facades\DB::table('inventory_transaction_items')
+            ->whereIn('inventory_transaction_id', $txnIds)
+            ->get(['item_id', 'qty']);
+        foreach ($txnItemRows as $txnItem) {
             $itemId = $txnItem->item_id;
             if (!isset($stockQty[$itemId])) $stockQty[$itemId] = 0;
             // Qty already contains the sign (positive for additions, negative for subtractions)
-            $stockQty[$itemId] += (float)$txnItem->qty;
+            $stockQty[$itemId] += (float) $txnItem->qty;
         }
     }
 
@@ -1899,3 +1919,7 @@ Route::post('chat/conversations/{conversation}/read', [\App\Http\Controllers\Api
 Route::get('chat/search', [\App\Http\Controllers\Api\Chat\ChatController::class, 'search']);
 
 }); // End auth:sanctum group
+
+Route::post('ai/chat', [\App\Http\Controllers\Api\Ai\AiChatController::class, 'chat'])
+    ->middleware(['auth:sanctum', 'throttle:20,1'])
+    ->name('ai.chat');

@@ -35,6 +35,22 @@ class SalesInvoiceItem extends Model
         'net_amount' => 'decimal:2',
     ];
 
+    // ─── Mutators ───────────────────────────────────────────
+
+    /**
+     * تخزين تاريخ الفاتورة كتاريخ فقط بصيغة Y-m-d بدون الوقت.
+     *
+     * قاعدة SQLite بتخزّن قيم الـ date cast بصيغة الاتصال (Y-m-d H:i:s)
+     * فيظهر التاريخ كـ "2026-10-01 00:00:00". الماسّر ده بيشتغل قبل تحويل
+     * Laravel الافتاري فيسيب القيمة Y-m-d. القراءة زي ما هي (cast 'date').
+     */
+    protected function setInvoiceDateAttribute($value): void
+    {
+        $this->attributes['invoice_date'] = ($value === null || $value === '')
+            ? $value
+            : $this->asDateTime($value)->format('Y-m-d');
+    }
+
     public function salesInvoice() { return $this->belongsTo(SalesInvoice::class); }
     public function item() { return $this->belongsTo(Item::class); }
     public function unit() { return $this->belongsTo(Unit::class); }
